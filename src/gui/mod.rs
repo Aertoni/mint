@@ -1056,6 +1056,7 @@ impl App {
         if let Some(window) = &mut self.settings_window {
             let mut open = true;
             let mut try_save = false;
+            let mut ue4ss_enabled = self.state.config.ue4ss;
             egui::Window::new("Settings")
                 .open(&mut open)
                 .resizable(false)
@@ -1152,25 +1153,15 @@ impl App {
 
                         let label = ui.label("UE4SS extension");
                         ui.horizontal(|ui| {
-                            let config = &mut self.state.config;
-                            if ui.add(toggle_switch(&mut config.ue4ss))
+                            if ui.add(toggle_switch(&mut ue4ss_enabled))
                                 .labelled_by(label.id)
                                 .on_hover_text("Click Install mods to apply.")
                                 .changed()
+                                && ue4ss_enabled
                             {
-                                if config.ue4ss {
-                                    config.ue4ss = rfd::MessageDialog::new()
-                                        .set_title("Enable UE4SS?")
-                                        .set_description("DLL and JavaScript mods run code on your computer. Install only mods you trust.")
-                                        .set_buttons(rfd::MessageButtons::OkCancel)
-                                        .set_level(rfd::MessageLevel::Warning)
-                                        .show() == rfd::MessageDialogResult::Ok;
-                                }
-                                if let Err(e) = config.save() {
-                                    self.last_action = Some(LastAction::failure(e.to_string()));
-                                }
+                                window.confirm_ue4ss = true;
                             }
-                            if config.ue4ss && ui.button("Import UE4SSL.zip").clicked()
+                            if self.state.config.ue4ss && ui.button("Import UE4SSL.zip").clicked()
                                 && let Some(path) = rfd::FileDialog::new().add_filter("UE4SSL", &["zip"]).pick_file()
                             {
                                 self.last_action = Some(match crate::ue4ss::import_runtime(cache_dir, &path) {
@@ -1207,6 +1198,32 @@ impl App {
                     });
 
                 });
+            if window.confirm_ue4ss {
+                let modal = egui::Modal::new("confirm_ue4ss".into())
+                    .frame(egui::Frame::window(&ctx.style()).inner_margin(12))
+                    .show(ctx, |ui| {
+                        ui.set_width(320.0);
+                        ui.heading("Enable UE4SS?");
+                        ui.add_space(4.0);
+                        ui.label("DLL and JavaScript mods run code on your computer.\nInstall only mods you trust.");
+                        ui.add_space(8.0);
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            (ui.button("Enable").clicked(), ui.button("Cancel").clicked())
+                        })
+                        .inner
+                    });
+                let (enable, cancel) = modal.inner;
+                ue4ss_enabled = enable;
+                if enable || cancel || modal.should_close() {
+                    window.confirm_ue4ss = false;
+                }
+            }
+            if ue4ss_enabled != self.state.config.ue4ss {
+                self.state.config.ue4ss = ue4ss_enabled;
+                if let Err(e) = self.state.config.save() {
+                    self.last_action = Some(LastAction::failure(e.to_string()));
+                }
+            }
             if try_save {
                 if let Err(e) = is_drg_pak(&window.drg_pak_path) {
                     window.drg_pak_path_err = Some(e.to_string());
@@ -1756,6 +1773,7 @@ impl WindowProviderParameters {
 struct WindowSettings {
     drg_pak_path: String,
     drg_pak_path_err: Option<String>,
+    confirm_ue4ss: bool,
 }
 
 impl WindowSettings {
@@ -1769,6 +1787,7 @@ impl WindowSettings {
         Self {
             drg_pak_path: path,
             drg_pak_path_err: None,
+            confirm_ue4ss: false,
         }
     }
 }
@@ -2133,6 +2152,11 @@ impl eframe::App for App {
             ui.add_space(4.);
 
             self.ui_profile(ui, &profile);
+
+            // Global keyboard and file drop handlers bypass egui's modal input blocking.
+            if ctx.memory(|m| m.top_modal_layer().is_some()) {
+                return;
+            }
 
             // must access memory outside of input lock to prevent deadlock
             let is_anything_focused = ctx.memory(|m| m.focused().is_some());
