@@ -4,6 +4,14 @@
 
 ## [Unreleased] - ReleaseDate
 
+## [0.2.13] - 2026-12-26
+
+### User Interface
+
+- Display Chinese characters in mod names, profiles, and search results with the bundled Source Han Sans CN font.
+- Add a setting to hide the `[MODDED]` server name prefix. The prefix stays enabled by default.
+  Click **Install mods** after changing the setting to apply it.
+
 ## [0.2.12] - 2026-10-12
 
 ### Internal Changes
@@ -78,7 +86,8 @@
 - Fix including same asset paths with different casings causing Unreal Engine to load neither ([#29](https://github.com/trumank/mint/issues/29))
 
 <!-- next-url -->
-[Unreleased]: https://github.com/Aertoni/mint/compare/v0.2.12...HEAD
+[Unreleased]: https://github.com/Aertoni/mint/compare/v0.2.13...HEAD
+[0.2.13]: https://github.com/Aertoni/mint/compare/v0.2.12...v0.2.13
 [0.2.12]: https://github.com/Aertoni/mint/compare/v0.2.11...v0.2.12
 [0.2.11]: https://github.com/Aertoni/mint/compare/v0.2.10...v0.2.11
 [0.2.10]: https://github.com/trumank/mint/compare/v0.2.9...v0.2.10

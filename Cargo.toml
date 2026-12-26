@@ -6,10 +6,10 @@ members = [
 ]
 
 [workspace.package]
-repository = "https://github.com/trumank/mint"
+repository = "https://github.com/Aertoni/mint"
 authors = ["trumank", "jieyouxu"]
 license = "MIT OR Apache-2.0"
-version = "0.2.12"
+version = "0.2.13"
 edition = "2024"
 
 [workspace.dependencies]
