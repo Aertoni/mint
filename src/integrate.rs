@@ -313,11 +313,8 @@ pub fn integrate<P: AsRef<Path>>(
             .binaries_directory()
             .join(installation.installation_type.hook_dll_name());
         let hook_dll = include_bytes!(env!("CARGO_CDYLIB_FILE_HOOK_hook"));
-        if path_hook_dll
-            .metadata()
-            .map(|m| m.len() != hook_dll.len() as u64)
-            .unwrap_or(true)
-        {
+        // An older hook can be the same size but ignore newer settings in the pak.
+        if fs::read(&path_hook_dll).as_deref().ok() != Some(hook_dll.as_slice()) {
             fs::write(&path_hook_dll, hook_dll)?;
         }
     }
@@ -1265,4 +1262,30 @@ fn patch_server_list_entry<C: Seek + Read>(asset: &mut Asset<C>) -> Result<(), I
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::VersionAnnotatedConfig;
+
+    #[test]
+    fn modded_prefix_setting_survives_config_and_pak_round_trip() {
+        let mut config = VersionAnnotatedConfig::default();
+        for enabled in [false, true] {
+            config.add_modded_prefix = enabled;
+            let json = serde_json::to_vec(&config).unwrap();
+            let saved: VersionAnnotatedConfig = serde_json::from_slice(&json).unwrap();
+
+            let mut data = Cursor::new(Vec::new());
+            let mut bundle = ModBundleWriter::new(&mut data, &[]).unwrap();
+            bundle.write_meta((&saved).into(), &[]).unwrap();
+            bundle.finish().unwrap();
+
+            let pak = repak::PakBuilder::new().reader(&mut data).unwrap();
+            let bytes = pak.get("meta", &mut data).unwrap();
+            let meta: Meta = postcard::from_bytes(&bytes).unwrap();
+            assert_eq!(meta.config.add_modded_prefix, enabled);
+        }
+    }
 }

@@ -131,7 +131,9 @@ pub struct Meta {
     pub config: MetaConfig,
 }
 #[derive(Debug, Serialize, Deserialize)]
-pub struct MetaConfig {}
+pub struct MetaConfig {
+    pub add_modded_prefix: bool,
+}
 #[derive(Debug, Serialize, Deserialize)]
 pub struct MetaMod {
     pub name: String,

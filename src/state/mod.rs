@@ -339,6 +339,8 @@ pub struct Config {
     pub drg_pak_path: Option<PathBuf>,
     pub gui_theme: Option<GuiTheme>,
     pub sorting_config: Option<SortingConfig>,
+    #[serde(default = "default_true")]
+    pub add_modded_prefix: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -413,13 +415,16 @@ impl Default for Config!["0.0.0"] {
                 .map(DRGInstallation::main_pak),
             gui_theme: None,
             sorting_config: None,
+            add_modded_prefix: true,
         }
     }
 }
 
 impl From<&VersionAnnotatedConfig> for MetaConfig {
-    fn from(_value: &VersionAnnotatedConfig) -> Self {
-        MetaConfig {}
+    fn from(config: &VersionAnnotatedConfig) -> Self {
+        MetaConfig {
+            add_modded_prefix: config.add_modded_prefix,
+        }
     }
 }
 
@@ -536,6 +541,21 @@ fn read_mod_data_or_default(
     };
 
     Ok(mod_data)
+}
+
+#[cfg(test)]
+mod config_tests {
+    use super::*;
+
+    #[test]
+    fn modded_prefix_defaults_to_enabled_for_new_and_existing_configs() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.json");
+        assert!(read_config_or_default(&path).unwrap().add_modded_prefix);
+
+        fs::write(&path, r#"{"version":"0.0.0","provider_parameters":{}}"#).unwrap();
+        assert!(read_config_or_default(&path).unwrap().add_modded_prefix);
+    }
 }
 
 #[cfg(test)]

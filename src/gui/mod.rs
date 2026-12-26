@@ -1089,6 +1089,22 @@ impl App {
                         });
                         ui.end_row();
 
+                        #[cfg(feature = "hook")]
+                        {
+                            let label = ui.label("[MODDED] server name prefix");
+                            ui.horizontal(|ui| {
+                                let config = &mut self.state.config;
+                                if ui.add(toggle_switch(&mut config.add_modded_prefix))
+                                    .labelled_by(label.id)
+                                    .changed()
+                                {
+                                    config.save().unwrap();
+                                }
+                                ui.label("Click “Install mods” to apply.");
+                            });
+                            ui.end_row();
+                        }
+
                         ui.label("Mod providers:");
                         ui.end_row();
 

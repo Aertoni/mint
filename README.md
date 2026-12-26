@@ -93,13 +93,11 @@ local `.pak` in the same "Add mods..." field.
 The versioned mod.io mods are *cached*. If you want to update to the latest version of your mods,
 you'll need to press the "Update cache" button.
 
-### Installing/uninstalling mods
+### Installing and uninstalling mods
 
-Once you are happy with your mod profile, you can install the mods by pressing the "Install mods"
-button, and uninstall them with the "Uninstall mods" button. **This must be done while the game is
-closed.**
+**Close the game** before clicking **Install mods** or **Uninstall mods**.
 
-## Using integrated mod support again
+The **[MODDED] server name prefix** is on by default.
+Toggle it in **Settings**, then click **Install mods**.
 
-If you want to go back to the integrated mod support again, you must uninstall the mods installed by
-mint. Then, launch the game normally.
+To use the game's built-in mod support again, click **Uninstall mods** and launch the game.
