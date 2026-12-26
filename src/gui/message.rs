@@ -196,6 +196,7 @@ pub struct InstallProgress {
 #[derive(Debug)]
 pub struct Integrate {
     rid: RequestID,
+    ue4ss_enabled: bool,
     result: Result<IntegrationReport, IntegrationError>,
 }
 
@@ -213,12 +214,17 @@ impl Integrate {
         MessageHandle {
             rid,
             handle: tokio::task::spawn(async move {
+                let ue4ss_enabled = config.ue4ss_cache.is_some();
                 let res =
                     integrate_async(store, ctx.clone(), mods, fsd_pak, config, rid, tx.clone())
                         .await;
-                tx.send(Message::Integrate(Integrate { rid, result: res }))
-                    .await
-                    .unwrap();
+                tx.send(Message::Integrate(Integrate {
+                    rid,
+                    ue4ss_enabled,
+                    result: res,
+                }))
+                .await
+                .unwrap();
                 ctx.request_repaint();
             }),
             state: Default::default(),
@@ -230,6 +236,9 @@ impl Integrate {
             match self.result {
                 Ok(report) => {
                     app.extensions = report.extensions;
+                    if self.ue4ss_enabled {
+                        app.ue4ss_apply_pending = false;
+                    }
                     let message = if report.skipped.is_empty() {
                         "integration complete".to_string()
                     } else {

@@ -161,6 +161,7 @@ pub struct App {
     focus_search: bool,
     settings_window: Option<WindowSettings>,
     ue4ss_warning: Option<String>,
+    ue4ss_apply_pending: bool,
     ue4ss_download_error: Option<String>,
     modio_texture_handle: Option<egui::TextureHandle>,
     last_action: Option<LastAction>,
@@ -257,6 +258,7 @@ impl App {
             focus_search: false,
             settings_window: None,
             ue4ss_warning: None,
+            ue4ss_apply_pending: false,
             ue4ss_download_error: None,
             modio_texture_handle: None,
             last_action: None,
@@ -1221,7 +1223,7 @@ impl App {
                         ui.horizontal(|ui| {
                             let switch = ui.add(toggle_switch(&mut ue4ss_enabled))
                                 .labelled_by(label.id)
-                                .on_hover_text("Click “Install mods” to apply. mint downloads UE4SS-Lite automatically when needed.");
+                                .on_hover_text("mint downloads UE4SS-Lite automatically when needed.");
                             if window.focus_ue4ss && !ui.is_sizing_pass() {
                                 ctx.move_to_top(ui.layer_id());
                                 switch.scroll_to_me(Some(Align::Center));
@@ -1238,6 +1240,9 @@ impl App {
                                 window.confirm_ue4ss = true;
                             }
                             window.show_ue4ss_status(ui);
+                            if self.ue4ss_apply_pending {
+                                ui.label("Click “Install mods” to apply.");
+                            }
                         });
                         ui.end_row();
 
@@ -1289,6 +1294,7 @@ impl App {
             }
             if ue4ss_enabled != self.state.config.ue4ss {
                 self.state.config.ue4ss = ue4ss_enabled;
+                self.ue4ss_apply_pending = ue4ss_enabled;
                 if let Err(e) = self.state.config.save() {
                     self.last_action = Some(LastAction::failure(e.to_string()));
                 }
