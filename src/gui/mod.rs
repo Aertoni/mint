@@ -54,6 +54,19 @@ use request_counter::{RequestCounter, RequestID};
 
 use self::toggle_switch::toggle_switch;
 
+fn font_definitions() -> egui::FontDefinitions {
+    const NAME: &str = "Source Han Sans CN";
+    let chinese = egui::FontData::from_static(include_bytes!(
+        "../../assets/fonts/SourceHanSansCN-Regular.otf"
+    ));
+    let mut fonts = egui::FontDefinitions::default();
+    fonts.font_data.insert(NAME.into(), chinese.into());
+    for family in fonts.families.values_mut() {
+        family.push(NAME.into());
+    }
+    fonts
+}
+
 pub fn gui(dirs: Dirs, args: Option<Vec<String>>) -> Result<(), MintError> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -213,10 +226,11 @@ enum LastActionStatus {
 
 impl App {
     fn new(
-        _cc: &eframe::CreationContext,
+        cc: &eframe::CreationContext,
         dirs: Dirs,
         args: Option<Vec<String>>,
     ) -> Result<Self, MintError> {
+        cc.egui_ctx.set_fonts(font_definitions());
         let (tx, rx) = mpsc::channel(10);
         let state = State::init(dirs)?;
 
@@ -2185,4 +2199,20 @@ pub enum SelfUpdateProgress {
     Pending,
     Progress { progress: u64, size: u64 },
     Complete,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chinese_mod_names_render_in_both_font_families() {
+        let fonts = egui::text::Fonts::new(1.0, 2048, font_definitions());
+        for id in [
+            egui::FontId::proportional(14.0),
+            egui::FontId::monospace(14.0),
+        ] {
+            assert!(fonts.has_glyphs(&id, "中文模组（测试）.pak"));
+        }
+    }
 }
