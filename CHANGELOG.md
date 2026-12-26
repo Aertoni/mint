@@ -4,6 +4,8 @@
 
 ## [Unreleased] - ReleaseDate
 
+## [0.2.14] - 2026-12-26
+
 - Add optional UE4SS-Lite support for DLL and JavaScript mods, including mixed PAK archives.
 - Preserve mod priority and download order in the CLI.
 - Stage installations and restore previous files if deployment fails.
@@ -90,7 +92,8 @@
 - Fix including same asset paths with different casings causing Unreal Engine to load neither ([#29](https://github.com/trumank/mint/issues/29))
 
 <!-- next-url -->
-[Unreleased]: https://github.com/Aertoni/mint/compare/v0.2.13...HEAD
+[Unreleased]: https://github.com/Aertoni/mint/compare/v0.2.14...HEAD
+[0.2.14]: https://github.com/Aertoni/mint/compare/v0.2.13...v0.2.14
 [0.2.13]: https://github.com/Aertoni/mint/compare/v0.2.12...v0.2.13
 [0.2.12]: https://github.com/Aertoni/mint/compare/v0.2.11...v0.2.12
 [0.2.11]: https://github.com/Aertoni/mint/compare/v0.2.10...v0.2.11
