@@ -8,10 +8,38 @@ use tracing::{debug, info};
 use mint::mod_lints::{LintId, run_lints};
 use mint::providers::ProviderFactory;
 use mint::{
-    Dirs, MintError, resolve_ordered_with_provider_init,
-    resolve_unordered_and_integrate_with_provider_init,
+    Dirs, MintError, resolve_and_integrate_with_provider_init, resolve_ordered_with_provider_init,
 };
 use mint::{gui::gui, providers::ModSpecification, state::State};
+
+#[derive(clap::Args, Debug)]
+struct ExtensionArgs {
+    /// Allow trusted DLL and JavaScript mods to run in the game.
+    #[arg(long, conflicts_with = "no_ue4ss")]
+    ue4ss: bool,
+    /// Skip DLL and JavaScript mods and remove previously managed extensions.
+    #[arg(long, conflicts_with = "ue4ss_zip")]
+    no_ue4ss: bool,
+    /// Import the pinned UE4SSL.zip for offline use and enable UE4SS.
+    #[arg(long)]
+    ue4ss_zip: Option<PathBuf>,
+}
+
+impl ExtensionArgs {
+    fn settings(&self, state: &State) -> Result<Option<bool>> {
+        if let Some(path) = &self.ue4ss_zip {
+            mint::ue4ss::import_runtime(&state.dirs.cache_dir, path)?;
+        }
+        let enabled = self.ue4ss || self.ue4ss_zip.is_some();
+        let setting = (enabled || self.no_ue4ss).then_some(enabled);
+        if setting.unwrap_or(state.config.ue4ss) {
+            tracing::warn!(
+                "UE4SS enabled. Install DLL and JavaScript mods only from trusted sources."
+            );
+        }
+        Ok(setting)
+    }
+}
 
 /// Command line integration tool.
 #[derive(Parser, Debug)]
@@ -27,9 +55,13 @@ struct ActionIntegrate {
     #[arg(short, long)]
     update: bool,
 
+    #[command(flatten)]
+    extensions: ExtensionArgs,
+
     /// Paths of mods to integrate
     ///
-    /// Can be a file path or URL to a .pak or .zip file or a URL to a mod on https://mod.io/g/drg
+    /// Accepts local files and directories, PAK or ZIP URLs, and mod.io links.
+    /// Use --ue4ss to load trusted DLL and JavaScript mods.
     /// Examples:
     ///     ./local/path/test-mod.pak
     ///     https://mod.io/g/drg/m/custom-difficulty
@@ -51,6 +83,9 @@ struct ActionIntegrateProfile {
     /// check for updates.
     #[arg(short, long)]
     update: bool,
+
+    #[command(flatten)]
+    extensions: ExtensionArgs,
 
     /// Profile to integrate.
     profile: String,
@@ -200,11 +235,13 @@ async fn action_integrate(dirs: Dirs, action: ActionIntegrate) -> Result<()> {
         .map(ModSpecification::new)
         .collect::<Vec<_>>();
 
-    resolve_unordered_and_integrate_with_provider_init(
+    let ue4ss = action.extensions.settings(&state)?;
+    resolve_and_integrate_with_provider_init(
         game_pak_path,
         &mut state,
         &mod_specs,
         action.update,
+        ue4ss,
         init_provider,
     )
     .await
@@ -216,16 +253,14 @@ async fn action_integrate_profile(dirs: Dirs, action: ActionIntegrateProfile) ->
     let game_pak_path = get_pak_path(&state, &action.fsd_pak)?;
     debug!(?game_pak_path);
 
-    let mut mods = Vec::new();
-    state.mod_data.for_each_enabled_mod(&action.profile, |mc| {
-        mods.push(mc.spec.clone());
-    });
-
-    resolve_unordered_and_integrate_with_provider_init(
+    let mods = state.mod_data.enabled_specs(&action.profile);
+    let ue4ss = action.extensions.settings(&state)?;
+    resolve_and_integrate_with_provider_init(
         game_pak_path,
         &mut state,
         &mods,
         action.update,
+        ue4ss,
         init_provider,
     )
     .await

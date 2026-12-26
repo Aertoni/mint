@@ -163,6 +163,15 @@ impl ModData!["0.1.0"] {
         self.for_each_mod_predicate(profile, f, std::convert::identity, |mc| mc.enabled)
     }
 
+    pub fn enabled_specs(&self, profile: &str) -> Vec<ModSpecification> {
+        let mut mods = Vec::new();
+        self.for_each_enabled_mod(profile, |mc| {
+            mods.push((std::cmp::Reverse(mc.priority), mc.spec.clone()));
+        });
+        mods.sort_by_key(|(priority, _)| *priority);
+        mods.into_iter().map(|(_, spec)| spec).collect()
+    }
+
     pub fn for_each_mod_mut<F: FnMut(&mut ModConfig)>(&mut self, profile: &str, f: F) {
         self.for_each_mod_predicate_mut(profile, f, |_| true, |_| true)
     }
@@ -341,6 +350,8 @@ pub struct Config {
     pub sorting_config: Option<SortingConfig>,
     #[serde(default = "default_true")]
     pub add_modded_prefix: bool,
+    #[serde(default)]
+    pub ue4ss: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -416,6 +427,7 @@ impl Default for Config!["0.0.0"] {
             gui_theme: None,
             sorting_config: None,
             add_modded_prefix: true,
+            ue4ss: false,
         }
     }
 }
@@ -460,6 +472,15 @@ pub struct State {
 }
 
 impl State {
+    pub fn integration_options(&self, ue4ss: Option<bool>) -> crate::integrate::IntegrationOptions {
+        crate::integrate::IntegrationOptions {
+            meta: self.config.deref().into(),
+            ue4ss_cache: ue4ss
+                .unwrap_or(self.config.ue4ss)
+                .then(|| self.dirs.cache_dir.clone()),
+        }
+    }
+
     pub fn init(dirs: Dirs) -> Result<Self, StateError> {
         let config_path = dirs.config_dir.join("config.json");
 
@@ -548,13 +569,17 @@ mod config_tests {
     use super::*;
 
     #[test]
-    fn modded_prefix_defaults_to_enabled_for_new_and_existing_configs() {
+    fn integration_defaults_for_new_and_existing_configs() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.json");
-        assert!(read_config_or_default(&path).unwrap().add_modded_prefix);
+        let config = read_config_or_default(&path).unwrap();
+        assert!(config.add_modded_prefix);
+        assert!(!config.ue4ss);
 
         fs::write(&path, r#"{"version":"0.0.0","provider_parameters":{}}"#).unwrap();
-        assert!(read_config_or_default(&path).unwrap().add_modded_prefix);
+        let config = read_config_or_default(&path).unwrap();
+        assert!(config.add_modded_prefix);
+        assert!(!config.ue4ss);
     }
 }
 

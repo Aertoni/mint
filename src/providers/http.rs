@@ -104,6 +104,21 @@ impl ModProvider for HttpProvider {
         }))
     }
 
+    fn cached_path(
+        &self,
+        res: &ModResolution,
+        cache: &ProviderCache,
+        blob_cache: &BlobCache,
+    ) -> Option<PathBuf> {
+        cache
+            .read()
+            .unwrap()
+            .get::<HttpProviderCache>(HTTP_PROVIDER_ID)?
+            .url_blobs
+            .get(&res.url.0)
+            .and_then(|r| blob_cache.get_path(r))
+    }
+
     async fn fetch_mod(
         &self,
         res: &ModResolution,
@@ -117,12 +132,7 @@ impl ModProvider for HttpProvider {
             if let Some(path) = if update {
                 None
             } else {
-                cache
-                    .read()
-                    .unwrap()
-                    .get::<HttpProviderCache>(HTTP_PROVIDER_ID)
-                    .and_then(|c| c.url_blobs.get(&url.0))
-                    .and_then(|r| blob_cache.get_path(r))
+                self.cached_path(res, &cache, blob_cache)
             } {
                 if let Some(tx) = tx {
                     tx.send(FetchProgress::Complete {

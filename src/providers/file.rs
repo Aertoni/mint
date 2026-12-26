@@ -72,6 +72,15 @@ impl ModProvider for FileProvider {
         }))
     }
 
+    fn cached_path(
+        &self,
+        res: &ModResolution,
+        _cache: &ProviderCache,
+        _blob_cache: &BlobCache,
+    ) -> Option<PathBuf> {
+        Some(PathBuf::from(&res.url.0))
+    }
+
     async fn fetch_mod(
         &self,
         res: &ModResolution,

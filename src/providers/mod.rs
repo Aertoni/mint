@@ -53,6 +53,13 @@ pub trait ModProvider: Send + Sync {
         update: bool,
         cache: ProviderCache,
     ) -> Result<ModResponse, ProviderError>;
+    /// Look up already available input without downloading a mod.
+    fn cached_path(
+        &self,
+        res: &ModResolution,
+        cache: &ProviderCache,
+        blob_cache: &BlobCache,
+    ) -> Option<PathBuf>;
     async fn fetch_mod(
         &self,
         url: &ModResolution,

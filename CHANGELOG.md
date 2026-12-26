@@ -4,6 +4,10 @@
 
 ## [Unreleased] - ReleaseDate
 
+- Add optional UE4SS-Lite support for DLL and JavaScript mods, including mixed PAK archives.
+- Preserve mod priority and download order in the CLI.
+- Stage installations and restore previous files if deployment fails.
+
 ## [0.2.13] - 2026-12-26
 
 ### User Interface

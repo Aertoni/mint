@@ -153,25 +153,8 @@ impl ModStore {
         }
     }
 
+    /// Preserve input order so a completed download always stays paired with its mod.
     pub async fn fetch_mods(
-        &self,
-        mods: &[&ModResolution],
-        update: bool,
-        tx: Option<Sender<FetchProgress>>,
-    ) -> Result<Vec<PathBuf>, ProviderError> {
-        use futures::stream::{self, StreamExt, TryStreamExt};
-
-        stream::iter(
-            mods.iter()
-                .map(|res| self.fetch_mod(res, update, tx.clone())),
-        )
-        .boxed() // without this the future becomes !Send https://github.com/rust-lang/rust/issues/104382
-        .buffer_unordered(5)
-        .try_collect::<Vec<_>>()
-        .await
-    }
-
-    pub async fn fetch_mods_ordered(
         &self,
         mods: &[&ModResolution],
         update: bool,
@@ -187,6 +170,12 @@ impl ModStore {
         .buffered(5)
         .try_collect::<Vec<_>>()
         .await
+    }
+
+    pub(crate) fn cached_path(&self, res: &ModResolution) -> Option<PathBuf> {
+        self.get_provider(&res.url.0)
+            .ok()?
+            .cached_path(res, &self.cache, &self.blob_cache)
     }
 
     pub async fn fetch_mod(

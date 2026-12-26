@@ -10,10 +10,10 @@ mod split_asset_pairs;
 mod unmodified_game_assets;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::{BufReader, Cursor, Read};
-use std::path::{Path, PathBuf};
 
-use fs_err as fs;
+use std::path::PathBuf;
+
+use crate::mod_package::ModPackage;
 use indexmap::IndexSet;
 use repak::PakReader;
 use snafu::prelude::*;
@@ -40,12 +40,8 @@ pub enum LintError {
     IoError { source: std::io::Error },
     #[snafu(transparent)]
     PrefixMismatch { source: std::path::StripPrefixError },
-    #[snafu(display("empty archive"))]
-    EmptyArchive,
-    #[snafu(display("zip archive error"))]
-    ZipArchiveError,
-    #[snafu(display("zip only contains non-pak files"))]
-    OnlyNonPakFiles,
+    #[snafu(display("mod {name}: {reason}"))]
+    Package { name: String, reason: String },
     #[snafu(display("some lints require specifying a valid game pak path"))]
     InvalidGamePath,
 }
@@ -78,41 +74,28 @@ impl LintCtxt {
         MultiplePakFilesHandler: FnMut(ModSpecification),
     {
         for (mod_spec, mod_pak_path) in &self.mods {
-            let maybe_archive_reader = Box::new(BufReader::new(fs::File::open(mod_pak_path)?));
-            let bufs = match lint_get_all_files_from_data(maybe_archive_reader) {
-                Ok(bufs) => bufs,
-                Err(e) => match e {
-                    LintError::EmptyArchive => {
-                        if let Some(ref mut handler) = empty_archive_handler {
-                            handler(mod_spec.clone());
-                        }
-                        continue;
-                    }
-                    LintError::OnlyNonPakFiles => {
-                        if let Some(ref mut handler) = only_non_pak_files_handler {
-                            handler(mod_spec.clone());
-                        }
-                        continue;
-                    }
-                    e => return Err(e),
-                },
+            let contextual = |err: anyhow::Error| LintError::Package {
+                name: mod_spec.url.clone(),
+                reason: format!("{err:#}"),
             };
-
-            let mut individual_pak_readers = bufs
-                .into_iter()
-                .filter_map(|(_, pak_or_non_pak)| match pak_or_non_pak {
-                    PakOrNotPak::Pak(individual_pak_reader) => Some(individual_pak_reader),
-                    PakOrNotPak::NotPak => None,
-                })
-                .collect::<Vec<_>>();
-
-            if individual_pak_readers.len() > 1
-                && let Some(ref mut handler) = multiple_pak_files_handler
+            let mut package = ModPackage::open(mod_pak_path).map_err(contextual)?;
+            if package.pak_count > 1
+                && let Some(handler) = &mut multiple_pak_files_handler
             {
                 handler(mod_spec.clone());
             }
-
-            let mut first_pak_read_seek = individual_pak_readers.remove(0);
+            let Some(mut first_pak_read_seek) = package.pak().map_err(contextual)? else {
+                if package.empty {
+                    if let Some(handler) = &mut empty_archive_handler {
+                        handler(mod_spec.clone());
+                    }
+                } else if !package.extensions.any()
+                    && let Some(handler) = &mut only_non_pak_files_handler
+                {
+                    handler(mod_spec.clone());
+                }
+                continue;
+            };
             let pak_reader = repak::PakBuilder::new().reader(&mut first_pak_read_seek)?;
             f(mod_spec.clone(), &mut first_pak_read_seek, &pak_reader)?
         }
@@ -153,57 +136,6 @@ impl LintCtxt {
             None::<fn(ModSpecification)>,
             None::<fn(ModSpecification)>,
         )
-    }
-}
-
-pub(crate) enum PakOrNotPak {
-    Pak(Box<dyn ReadSeek>),
-    NotPak,
-}
-
-pub(crate) fn lint_get_all_files_from_data(
-    mut data: Box<dyn ReadSeek>,
-) -> Result<Vec<(PathBuf, PakOrNotPak)>, LintError> {
-    if let Ok(mut archive) = zip::ZipArchive::new(&mut data) {
-        ensure!(!archive.is_empty(), EmptyArchiveSnafu);
-
-        let mut files = Vec::new();
-        for i in 0..archive.len() {
-            let mut file = archive
-                .by_index(i)
-                .map_err(|_| LintError::ZipArchiveError)?;
-
-            if let Some(p) = file.enclosed_name().as_deref().map(Path::to_path_buf)
-                && file.is_file()
-            {
-                if p.extension().filter(|e| e == &"pak").is_some() {
-                    let mut buf = vec![];
-                    file.read_to_end(&mut buf)?;
-                    files.push((
-                        p.to_path_buf(),
-                        PakOrNotPak::Pak(Box::new(Cursor::new(buf))),
-                    ));
-                } else {
-                    let mut buf = vec![];
-                    file.read_to_end(&mut buf)?;
-                    files.push((p.to_path_buf(), PakOrNotPak::NotPak));
-                }
-            }
-        }
-
-        if files
-            .iter()
-            .filter(|(_, pak_or_not_pak)| matches!(pak_or_not_pak, PakOrNotPak::Pak(..)))
-            .count()
-            >= 1
-        {
-            Ok(files)
-        } else {
-            OnlyNonPakFilesSnafu.fail()?
-        }
-    } else {
-        data.rewind()?;
-        Ok(vec![(PathBuf::from("."), PakOrNotPak::Pak(data))])
     }
 }
 

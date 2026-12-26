@@ -711,6 +711,22 @@ impl<M: DrgModio + Send + Sync> ModProvider for ModioProvider<M> {
         }
     }
 
+    fn cached_path(
+        &self,
+        res: &ModResolution,
+        cache: &ProviderCache,
+        blob_cache: &BlobCache,
+    ) -> Option<PathBuf> {
+        let id = parse_url(&res.url.0).ok()?.modfile_id?;
+        cache
+            .read()
+            .unwrap()
+            .get::<ModioCache>(MODIO_PROVIDER_ID)?
+            .modfile_blobs
+            .get(&id)
+            .and_then(|r| blob_cache.get_path(r))
+    }
+
     async fn fetch_mod(
         &self,
         res: &ModResolution,
@@ -729,14 +745,7 @@ impl<M: DrgModio + Send + Sync> ModProvider for ModioProvider<M> {
         } = parsed
         {
             Ok(
-                if let Some(path) = {
-                    cache
-                        .read()
-                        .unwrap()
-                        .get::<ModioCache>(MODIO_PROVIDER_ID)
-                        .and_then(|c| c.modfile_blobs.get(&modfile_id))
-                        .and_then(|r| blob_cache.get_path(r))
-                } {
+                if let Some(path) = self.cached_path(res, &cache, blob_cache) {
                     if let Some(tx) = tx {
                         tx.send(FetchProgress::Complete {
                             resolution: res.clone(),

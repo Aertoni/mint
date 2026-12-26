@@ -8,7 +8,7 @@ mod toggle_switch;
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
-use std::ops::{Deref, RangeInclusive};
+use std::ops::RangeInclusive;
 use std::time::{Duration, Instant, SystemTime};
 use std::{
     collections::{HashMap, HashSet},
@@ -148,7 +148,7 @@ pub struct App {
     state: State,
     resolve_mod: String,
     resolve_mod_rid: Option<MessageHandle<()>>,
-    integrate_rid: Option<MessageHandle<HashMap<ModSpecification, SpecFetchProgress>>>,
+    integrate_rid: Option<MessageHandle<message::InstallProgress>>,
     update_rid: Option<MessageHandle<()>>,
     check_updates_rid: Option<MessageHandle<()>>,
     has_run_init: bool,
@@ -173,6 +173,7 @@ pub struct App {
     self_update_rid: Option<MessageHandle<SelfUpdateProgress>>,
     original_exe_path: Option<PathBuf>,
     problematic_mod_id: Option<u32>,
+    extensions: HashMap<crate::providers::ModResolution, crate::mod_package::Extensions>,
 }
 
 #[derive(Default)]
@@ -266,6 +267,7 @@ impl App {
             self_update_rid: None,
             original_exe_path: None,
             problematic_mod_id: None,
+            extensions: HashMap::new(),
         })
     }
 
@@ -480,7 +482,7 @@ impl App {
                 if mc.enabled
                     && let Some(req) = &self.integrate_rid
                 {
-                    match req.state.get(&mc.spec) {
+                    match req.state.downloads.get(&mc.spec) {
                         Some(SpecFetchProgress::Progress { progress, size }) => {
                             ui.add(
                                 egui::ProgressBar::new(*progress as f32 / *size as f32)
@@ -646,6 +648,35 @@ impl App {
                         _ => unimplemented!("unimplemented provider kind"),
                     }
 
+                    let ext = self
+                        .extensions
+                        .entry(info.resolution.clone())
+                        .or_insert_with(|| {
+                            let store = self.state.store.clone();
+                            let resolution = info.resolution.clone();
+                            let tx = self.tx.clone();
+                            let repaint = ui.ctx().clone();
+                            rayon::spawn(move || {
+                                if let Some(path) = store.cached_path(&resolution)
+                                    && let Ok(package) =
+                                        crate::mod_package::ModPackage::scan(&path, false)
+                                    && package.extensions.any()
+                                {
+                                    let _ = tx.blocking_send(message::Message::Extensions(
+                                        resolution,
+                                        package.extensions,
+                                    ));
+                                    repaint.request_repaint();
+                                }
+                            });
+                            Default::default()
+                        });
+                    if ext.dll {
+                        ui.small("DLL");
+                    }
+                    if ext.js {
+                        ui.small("JS");
+                    }
                     let search = searchable_text(&info.name, &self.search_string, {
                         TextFormat {
                             color: ui.visuals().hyperlink_color,
@@ -1118,6 +1149,37 @@ impl App {
                             });
                             ui.end_row();
                         }
+
+                        let label = ui.label("UE4SS extension");
+                        ui.horizontal(|ui| {
+                            let config = &mut self.state.config;
+                            if ui.add(toggle_switch(&mut config.ue4ss))
+                                .labelled_by(label.id)
+                                .on_hover_text("Click Install mods to apply.")
+                                .changed()
+                            {
+                                if config.ue4ss {
+                                    config.ue4ss = rfd::MessageDialog::new()
+                                        .set_title("Enable UE4SS?")
+                                        .set_description("DLL and JavaScript mods run code on your computer. Install only mods you trust.")
+                                        .set_buttons(rfd::MessageButtons::OkCancel)
+                                        .set_level(rfd::MessageLevel::Warning)
+                                        .show() == rfd::MessageDialogResult::Ok;
+                                }
+                                if let Err(e) = config.save() {
+                                    self.last_action = Some(LastAction::failure(e.to_string()));
+                                }
+                            }
+                            if config.ue4ss && ui.button("Import UE4SSL.zip").clicked()
+                                && let Some(path) = rfd::FileDialog::new().add_filter("UE4SSL", &["zip"]).pick_file()
+                            {
+                                self.last_action = Some(match crate::ue4ss::import_runtime(cache_dir, &path) {
+                                    Ok(()) => LastAction::success("UE4SS imported".into()),
+                                    Err(e) => LastAction::failure(e.to_string()),
+                                });
+                            }
+                        });
+                        ui.end_row();
 
                         ui.label("Mod providers:");
                         ui.end_row();
@@ -1796,28 +1858,15 @@ impl eframe::App for App {
                             }
 
                             if button.clicked() {
-                                let mut mod_configs = Vec::new();
-                                let mut mods = Vec::new();
-                                let active_profile = self.state.mod_data.active_profile.clone();
-                                self.state
-                                    .mod_data
-                                    .for_each_enabled_mod(&active_profile, |mc| {
-                                        mod_configs.push(mc.clone());
-                                    });
-
-                                mod_configs.sort_by_key(|k| -k.priority);
-
-                                for config in mod_configs {
-                                    mods.push(config.spec.clone());
-                                }
-
+                                let data = &self.state.mod_data;
+                                let mods = data.enabled_specs(&data.active_profile);
                                 self.last_action = None;
                                 self.integrate_rid = Some(message::Integrate::send(
                                     &mut self.request_counter,
                                     self.state.store.clone(),
                                     mods,
                                     self.state.config.drg_pak_path.as_ref().unwrap().clone(),
-                                    self.state.config.deref().into(),
+                                    self.state.integration_options(None),
                                     self.tx.clone(),
                                     ctx.clone(),
                                 ));
@@ -1876,8 +1925,10 @@ impl eframe::App for App {
                         }
                     },
                 );
-                if self.integrate_rid.is_some() {
-                    if ui.button("Cancel").clicked() {
+                if let Some(request) = &self.integrate_rid {
+                    if request.state.installing {
+                        ui.label("Installing mods…");
+                    } else if ui.button("Cancel").clicked() {
                         self.integrate_rid.take().unwrap().handle.abort();
                     }
                     ui.spinner();

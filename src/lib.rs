@@ -1,10 +1,11 @@
 pub mod gui;
 pub mod integrate;
 pub mod mod_lints;
+mod mod_package;
 pub mod providers;
 pub mod state;
+pub mod ue4ss;
 
-use std::ops::Deref;
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
@@ -98,11 +99,12 @@ pub fn is_drg_pak<P: AsRef<Path>>(path: P) -> Result<(), MintError> {
     Ok(())
 }
 
-pub async fn resolve_unordered_and_integrate<P: AsRef<Path>>(
+pub async fn resolve_and_integrate<P: AsRef<Path>>(
     game_path: P,
     state: &State,
     mod_specs: &[ModSpecification],
     update: bool,
+    ue4ss: Option<bool>,
 ) -> Result<(), IntegrationError> {
     let mods = state.store.resolve_mods(mod_specs, update).await?;
 
@@ -140,11 +142,17 @@ pub async fn resolve_unordered_and_integrate<P: AsRef<Path>>(
     info!("fetching mods...");
     let paths = state.store.fetch_mods(&urls, update, None).await?;
 
-    integrate::integrate(
-        game_path,
-        state.config.deref().into(),
-        to_integrate.into_iter().zip(paths).collect(),
-    )
+    let game_path = game_path.as_ref().to_owned();
+    let options = state.integration_options(ue4ss);
+    tokio::task::spawn_blocking(move || {
+        integrate::integrate(
+            game_path,
+            options,
+            to_integrate.into_iter().zip(paths).collect(),
+        )
+    })
+    .await??;
+    Ok(())
 }
 
 async fn resolve_into_urls(
@@ -195,11 +203,12 @@ pub async fn resolve_ordered(
         .await?)
 }
 
-pub async fn resolve_unordered_and_integrate_with_provider_init<P, F>(
+pub async fn resolve_and_integrate_with_provider_init<P, F>(
     game_path: P,
     state: &mut State,
     mod_specs: &[ModSpecification],
     update: bool,
+    ue4ss: Option<bool>,
     init: F,
 ) -> Result<(), MintError>
 where
@@ -207,7 +216,7 @@ where
     F: Fn(&mut State, String, &ProviderFactory) -> Result<(), MintError>,
 {
     loop {
-        match resolve_unordered_and_integrate(&game_path, state, mod_specs, update).await {
+        match resolve_and_integrate(&game_path, state, mod_specs, update, ue4ss).await {
             Ok(()) => return Ok(()),
             Err(ref e)
                 if let IntegrationError::ProviderError { source } = e

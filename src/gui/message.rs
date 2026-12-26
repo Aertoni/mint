@@ -25,7 +25,6 @@ use crate::{
     state::ModConfig,
 };
 use mint_lib::error::GenericError;
-use mint_lib::mod_info::MetaConfig;
 use mint_lib::update::GitHubRelease;
 
 #[derive(Debug)]
@@ -38,7 +37,9 @@ pub struct MessageHandle<S> {
 #[derive(Debug)]
 pub enum Message {
     ResolveMods(ResolveMods),
+    Extensions(ModResolution, crate::mod_package::Extensions),
     Integrate(Integrate),
+    Installing(RequestID, tokio::sync::oneshot::Sender<()>),
     FetchModProgress(FetchModProgress),
     UpdateCache(UpdateCache),
     CheckUpdates(CheckUpdates),
@@ -51,7 +52,18 @@ impl Message {
     pub fn handle(self, app: &mut App) {
         match self {
             Self::ResolveMods(msg) => msg.receive(app),
+            Self::Extensions(m, ext) => {
+                app.extensions.insert(m, ext);
+            }
             Self::Integrate(msg) => msg.receive(app),
+            Self::Installing(rid, start) => {
+                if let Some(request) = &mut app.integrate_rid
+                    && request.rid == rid
+                {
+                    request.state.installing = true;
+                    let _ = start.send(());
+                }
+            }
             Self::FetchModProgress(msg) => msg.receive(app),
             Self::UpdateCache(msg) => msg.receive(app),
             Self::CheckUpdates(msg) => msg.receive(app),
@@ -175,10 +187,16 @@ impl ResolveMods {
     }
 }
 
+#[derive(Default, Debug)]
+pub struct InstallProgress {
+    pub downloads: HashMap<ModSpecification, SpecFetchProgress>,
+    pub installing: bool,
+}
+
 #[derive(Debug)]
 pub struct Integrate {
     rid: RequestID,
-    result: Result<(), IntegrationError>,
+    result: Result<IntegrationReport, IntegrationError>,
 }
 
 impl Integrate {
@@ -187,10 +205,10 @@ impl Integrate {
         store: Arc<ModStore>,
         mods: Vec<ModSpecification>,
         fsd_pak: PathBuf,
-        config: MetaConfig,
+        config: IntegrationOptions,
         tx: Sender<Message>,
         ctx: egui::Context,
-    ) -> MessageHandle<HashMap<ModSpecification, SpecFetchProgress>> {
+    ) -> MessageHandle<InstallProgress> {
         let rid = rc.next();
         MessageHandle {
             rid,
@@ -210,9 +228,17 @@ impl Integrate {
     fn receive(self, app: &mut App) {
         if Some(self.rid) == app.integrate_rid.as_ref().map(|r| r.rid) {
             match self.result {
-                Ok(()) => {
-                    info!("integration complete");
-                    app.last_action = Some(LastAction::success("integration complete".to_string()));
+                Ok(report) => {
+                    app.extensions = report.extensions;
+                    let message = if report.skipped.is_empty() {
+                        "integration complete".to_string()
+                    } else {
+                        format!(
+                            "UE4SS disabled. Skipped DLL/JS for {}",
+                            report.skipped.join(", ")
+                        )
+                    };
+                    app.last_action = Some(LastAction::success(message));
                 }
                 Err(ref e)
                     if let IntegrationError::ProviderError { source } = e
@@ -245,7 +271,7 @@ impl FetchModProgress {
         if let Some(MessageHandle { rid, state, .. }) = &mut app.integrate_rid
             && *rid == self.rid
         {
-            state.insert(self.spec, self.progress);
+            state.downloads.insert(self.spec, self.progress);
         }
     }
 }
@@ -279,6 +305,7 @@ impl UpdateCache {
         if Some(self.rid) == app.update_rid.as_ref().map(|r| r.rid) {
             match self.result {
                 Ok(()) => {
+                    app.extensions.clear();
                     info!("cache update complete");
                     app.last_action = Some(LastAction::success(
                         "successfully updated cache".to_string(),
@@ -356,10 +383,10 @@ async fn integrate_async(
     ctx: egui::Context,
     mod_specs: Vec<ModSpecification>,
     fsd_pak: PathBuf,
-    config: MetaConfig,
+    config: IntegrationOptions,
     rid: RequestID,
     message_tx: Sender<Message>,
-) -> Result<(), IntegrationError> {
+) -> Result<IntegrationReport, IntegrationError> {
     let update = false;
 
     let mods = store.resolve_mods(&mod_specs, update).await?;
@@ -379,10 +406,12 @@ async fn integrate_async(
 
     let (tx, mut rx) = mpsc::channel::<FetchProgress>(10);
 
+    let progress_tx = message_tx.clone();
+    let progress_ctx = ctx.clone();
     tokio::spawn(async move {
         while let Some(progress) = rx.recv().await {
             if let Some(spec) = res_map.get(progress.resolution()) {
-                message_tx
+                progress_tx
                     .send(Message::FetchModProgress(FetchModProgress {
                         rid,
                         spec: spec.clone(),
@@ -390,13 +419,21 @@ async fn integrate_async(
                     }))
                     .await
                     .unwrap();
-                ctx.request_repaint();
+                progress_ctx.request_repaint();
             }
         }
     });
 
-    let paths = store.fetch_mods_ordered(&urls, update, Some(tx)).await?;
+    let paths = store.fetch_mods(&urls, update, Some(tx)).await?;
 
+    // An aborted spawn_blocking job keeps running. Retire the Cancel button before
+    // starting it so a cancelled request can never deploy a mod in the background.
+    let (start, ready) = tokio::sync::oneshot::channel();
+    let _ = message_tx.send(Message::Installing(rid, start)).await;
+    ctx.request_repaint();
+    ready.await.map_err(|_| IntegrationError::GenericError {
+        msg: "installation cancelled".into(),
+    })?;
     tokio::task::spawn_blocking(|| {
         crate::integrate::integrate(
             fsd_pak,
@@ -404,9 +441,7 @@ async fn integrate_async(
             to_integrate.into_iter().zip(paths).collect(),
         )
     })
-    .await??;
-
-    Ok(())
+    .await?
 }
 
 #[derive(Debug)]
@@ -470,6 +505,7 @@ impl LintMods {
         if Some(self.rid) == app.lint_rid.as_ref().map(|r| r.rid) {
             match self.result {
                 Ok(report) => {
+                    app.extensions.clear();
                     info!("lint mod report complete");
                     app.lint_report = Some(report);
                     app.last_action =
@@ -489,7 +525,7 @@ impl LintMods {
                     app.last_action = Some(LastAction::failure(e.to_string()));
                 }
             }
-            app.integrate_rid = None;
+            app.lint_rid = None;
         }
     }
 }
@@ -536,7 +572,7 @@ async fn resolve_async_ordered(
         }
     });
 
-    Ok(store.fetch_mods_ordered(&urls, update, Some(tx)).await?)
+    Ok(store.fetch_mods(&urls, update, Some(tx)).await?)
 }
 
 #[derive(Debug)]

@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::io::{BufReader, BufWriter, Cursor, ErrorKind, Read, Seek, Write};
+use std::io::{BufReader, BufWriter, Cursor, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 
 use fs_err as fs;
@@ -17,7 +17,9 @@ use unreal_asset::AssetBuilder;
 use unreal_asset::engine_version::EngineVersion;
 
 use crate::mod_lints::LintError;
-use crate::providers::{ModInfo, ProviderError, ReadSeek};
+use crate::mod_package::{Extensions, ModPackage};
+use crate::providers::{ModInfo, ModResolution, ProviderError};
+use crate::ue4ss::Deployment;
 use mint_lib::DRGInstallation;
 use mint_lib::mod_info::{ApprovalStatus, Meta, MetaConfig, MetaMod};
 
@@ -44,24 +46,8 @@ use unreal_asset::{
 pub fn uninstall<P: AsRef<Path>>(path_pak: P, modio_mods: HashSet<u32>) -> Result<(), Whatever> {
     let installation = DRGInstallation::from_pak_path(path_pak)
         .whatever_context("failed to get DRG installation")?;
-    let path_mods_pak = installation.paks_path().join("mods_P.pak");
-    match fs::remove_file(&path_mods_pak) {
-        Ok(()) => Ok(()),
-        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(e),
-    }
-    .with_whatever_context(|_| format!("failed to remove {}", path_mods_pak.display()))?;
-    #[cfg(feature = "hook")]
-    {
-        let path_hook_dll = installation
-            .binaries_directory()
-            .join(installation.installation_type.hook_dll_name());
-        match fs::remove_file(&path_hook_dll) {
-            Ok(()) => Ok(()),
-            Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(e),
-        }
-        .with_whatever_context(|_| format!("failed to remove {}", path_hook_dll.display()))?;
+    if let Err(e) = Deployment::new(&installation).and_then(|d| d.commit(&installation, None)) {
+        whatever!("failed to uninstall mods: {e:#}");
     }
     uninstall_modio(&installation, modio_mods).ok();
     Ok(())
@@ -162,11 +148,6 @@ pub enum IntegrationError {
     RepakError { source: repak::Error },
     #[snafu(transparent)]
     UnrealAssetError { source: unreal_asset::Error },
-    #[snafu(display("mod {:?}: I/O error encountered during its processing", mod_info.name))]
-    CtxtIoError {
-        source: std::io::Error,
-        mod_info: Box<ModInfo>,
-    },
     #[snafu(display("mod {:?}: repak error encountered during its processing", mod_info.name))]
     CtxtRepakError {
         source: repak::Error,
@@ -206,8 +187,7 @@ pub enum IntegrationError {
 impl IntegrationError {
     pub fn opt_mod_id(&self) -> Option<u32> {
         match self {
-            IntegrationError::CtxtIoError { mod_info, .. }
-            | IntegrationError::CtxtRepakError { mod_info, .. }
+            IntegrationError::CtxtRepakError { mod_info, .. }
             | IntegrationError::CtxtGenericError { mod_info, .. }
             | IntegrationError::ModfileInvalidPrefix { mod_info, .. } => mod_info.modio_id,
             IntegrationError::ProviderError { source } => source.opt_mod_id(),
@@ -216,12 +196,30 @@ impl IntegrationError {
     }
 }
 
+#[derive(Debug)]
+pub struct IntegrationOptions {
+    pub meta: MetaConfig,
+    pub ue4ss_cache: Option<PathBuf>,
+}
+
+#[derive(Default, Debug)]
+pub struct IntegrationReport {
+    pub extensions: HashMap<ModResolution, Extensions>,
+    pub skipped: Vec<String>,
+}
+
+fn deployment_error(error: anyhow::Error) -> IntegrationError {
+    IntegrationError::GenericError {
+        msg: format!("{error:#}"),
+    }
+}
+
 #[tracing::instrument(skip_all)]
 pub fn integrate<P: AsRef<Path>>(
     path_pak: P,
-    config: MetaConfig,
+    options: IntegrationOptions,
     mods: Vec<(ModInfo, PathBuf)>,
-) -> Result<(), IntegrationError> {
+) -> Result<IntegrationReport, IntegrationError> {
     let Ok(installation) = DRGInstallation::from_pak_path(&path_pak) else {
         return Err(IntegrationError::DrgInstallationNotFound {
             path: path_pak.as_ref().to_path_buf(),
@@ -296,28 +294,13 @@ pub fn integrate<P: AsRef<Path>>(
         }?;
     }
 
+    let mut deployment = Deployment::new(&installation).map_err(deployment_error)?;
     let mut bundle = ModBundleWriter::new(
-        BufWriter::new(
-            fs::OpenOptions::new()
-                .write(true)
-                .create(true)
-                .truncate(true)
-                .open(&path_mod_pak)?,
-        ),
+        BufWriter::new(fs::File::create(deployment.pak())?),
         &fsd_pak.files(),
     )?;
-
-    #[cfg(feature = "hook")]
-    {
-        let path_hook_dll = installation
-            .binaries_directory()
-            .join(installation.installation_type.hook_dll_name());
-        let hook_dll = include_bytes!(env!("CARGO_CDYLIB_FILE_HOOK_hook"));
-        // An older hook can be the same size but ignore newer settings in the pak.
-        if fs::read(&path_hook_dll).as_deref().ok() != Some(hook_dll.as_slice()) {
-            fs::write(&path_hook_dll, hook_dll)?;
-        }
-    }
+    let mut installed = Vec::new();
+    let mut report = IntegrationReport::default();
 
     let mut init_spacerig_assets = HashSet::new();
     let mut init_cave_assets = HashSet::new();
@@ -325,19 +308,34 @@ pub fn integrate<P: AsRef<Path>>(
     let mut added_paths = HashSet::new();
 
     for (mod_info, path) in &mods {
-        let raw_mod_file = fs::File::open(path).with_context(|_| CtxtIoSnafu {
-            mod_info: mod_info.clone(),
-        })?;
-        let mut buf = get_pak_from_data(Box::new(BufReader::new(raw_mod_file))).map_err(|e| {
-            if let IntegrationError::IoError { source } = e {
-                IntegrationError::CtxtIoError {
-                    source,
-                    mod_info: mod_info.clone().into(),
-                }
+        let contextual = |e: anyhow::Error| IntegrationError::CtxtGenericError {
+            source: e.into(),
+            mod_info: mod_info.clone().into(),
+        };
+        let mut package =
+            ModPackage::scan(path, options.ue4ss_cache.is_some()).map_err(contextual)?;
+        report
+            .extensions
+            .insert(mod_info.resolution.clone(), package.extensions);
+        if package.extensions.any() {
+            if options.ue4ss_cache.is_some() {
+                deployment.add(mod_info, &mut package).map_err(contextual)?;
             } else {
-                e
+                warn!("UE4SS disabled, skipping DLL/JS for {}", mod_info.name);
+                report.skipped.push(mod_info.name.clone());
+                if package.pak_count == 0 {
+                    continue;
+                }
             }
-        })?;
+        } else if package.pak_count == 0 {
+            return Err(contextual(anyhow::anyhow!(
+                "no PAK, DLL or js/main.js found"
+            )));
+        }
+        installed.push(mod_info);
+        let Some(mut buf) = package.pak().map_err(contextual)? else {
+            continue;
+        };
         let pak = repak::PakBuilder::new()
             .reader(&mut buf)
             .with_context(|_| CtxtRepakSnafu {
@@ -482,7 +480,7 @@ pub fn integrate<P: AsRef<Path>>(
         bundle.write_file(data, path)?;
     }
 
-    bundle.write_meta(config, &mods)?;
+    bundle.write_meta(options.meta, &installed)?;
 
     let mut buf = vec![];
     asset_registry
@@ -492,13 +490,15 @@ pub fn integrate<P: AsRef<Path>>(
 
     bundle.finish()?;
 
+    deployment
+        .commit(&installation, options.ue4ss_cache.as_deref())
+        .map_err(deployment_error)?;
     info!(
         "{} mods installed to {}",
-        mods.len(),
+        installed.len(),
         path_mod_pak.display()
     );
-
-    Ok(())
+    Ok(report)
 }
 
 fn collect_dir_files(dir: &'static include_dir::Dir, collect: &mut HashMap<String, &[u8]>) {
@@ -601,14 +601,14 @@ impl<W: Write + Seek> ModBundleWriter<W> {
     fn write_meta(
         &mut self,
         config: MetaConfig,
-        mods: &[(ModInfo, PathBuf)],
+        mods: &[&ModInfo],
     ) -> Result<(), IntegrationError> {
         let meta = Meta {
             version: mint_lib::built_info::version().into(),
             config,
             mods: mods
                 .iter()
-                .map(|(info, _)| MetaMod {
+                .map(|info| MetaMod {
                     name: info.name.clone(),
                     version: "TODO".into(), // TODO
                     author: "TODO".into(),  // TODO
@@ -627,7 +627,7 @@ impl<W: Write + Seek> ModBundleWriter<W> {
     }
 
     fn finish(self) -> Result<(), IntegrationError> {
-        self.pak_writer.write_index()?;
+        self.pak_writer.write_index()?.flush()?;
         Ok(())
     }
 }
@@ -636,40 +636,6 @@ impl<W: Write + Seek> ModBundleWriter<W> {
 struct Dir {
     name: String,
     children: HashMap<String, Dir>,
-}
-
-pub(crate) fn get_pak_from_data(
-    mut data: Box<dyn ReadSeek>,
-) -> Result<Box<dyn ReadSeek>, IntegrationError> {
-    if let Ok(mut archive) = zip::ZipArchive::new(&mut data) {
-        (0..archive.len())
-            .map(|i| -> Result<Option<Box<dyn ReadSeek>>, IntegrationError> {
-                let mut file = archive
-                    .by_index(i)
-                    .map_err(|_| IntegrationError::GenericError {
-                        msg: "failed to extract file in zip archive".to_string(),
-                    })?;
-                match file.enclosed_name() {
-                    Some(p) => {
-                        if file.is_file() && p.extension() == Some(std::ffi::OsStr::new("pak")) {
-                            let mut buf = vec![];
-                            file.read_to_end(&mut buf)?;
-                            Ok(Some(Box::new(Cursor::new(buf))))
-                        } else {
-                            Ok(None)
-                        }
-                    }
-                    None => Ok(None),
-                }
-            })
-            .find_map(Result::transpose)
-            .context(GenericSnafu {
-                msg: "zip archive does not contain pak",
-            })?
-    } else {
-        data.rewind()?;
-        Ok(data)
-    }
 }
 
 type ImportChain<'a> = Vec<Import<'a>>;

@@ -6,7 +6,7 @@ both Steam and Microsoft Store versions.
 
 <img alt="Graphical User Interface" src="https://github.com/trumank/mint/assets/1144160/0305419f-a2af-4349-9d63-12e19d97102f">
 
-Mods are added via URL to a .pak or .zip containing a .pak. Mods can also be pulled from mod.io.
+Add mods from local files, PAK or ZIP URLs, or mod.io.
 Examples:
 
  - `C:\Path\To\Local\Mod.zip`
@@ -85,8 +85,20 @@ in game:
 
 #### Adding a local mod
 
-You can either drag and drop a local `.pak` file on to the tool window, or add the path to the
-local `.pak` in the same "Add mods..." field.
+Drop a file or mod folder onto the window, or paste its path into **Add mods...**.
+
+### UE4SS extension
+
+Enable **UE4SS extension** in **Settings**, then click **Install mods**.
+DLL and JavaScript mods run code on your computer. Use only trusted mods.
+
+- Add a local `.dll` or `.js` file, a ZIP, or a folder with `dll/`, `js/main.js` or `pak/`.
+- A ZIP can combine a PAK, one DLL entry point and a `js/` tree. Use `main.dll` to identify the entry point.
+- mint downloads and verifies MintCat's UE4SS-Lite 0.31.0 on first use. To install offline, import the same `UE4SSL.zip` in Settings.
+- The extension is off by default. With it off, **Install mods** removes managed extensions and keeps the PAK parts of mixed mods.
+
+For `integrate` and `profile`, use `--ue4ss` or `--no-ue4ss` to override Settings for one run.
+`--ue4ss-zip PATH` imports the runtime and enables it for that run.
 
 ### Updating Cache
 
