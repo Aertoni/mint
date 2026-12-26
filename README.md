@@ -71,7 +71,7 @@ into the integration tool's prompt.
 
 ### Adding Mods
 
-After these steps, you can now add local mods or mod.io mods.
+DLL and JavaScript mods run code on your computer. Use only trusted mods.
 
 #### Adding mod.io mods
 
@@ -87,20 +87,6 @@ in game:
 
 Drop a file or mod folder onto the window, or paste its path into **Add mods...**.
 
-### UE4SS extension
-
-Enable **UE4SS extension** in **Settings**, then click **Install mods**.
-The status next to the switch shows whether UE4SS is installed in the selected game.
-DLL and JavaScript mods run code on your computer. Use only trusted mods.
-
-- Add a local `.dll` or `.js` file, a ZIP, or a folder with `dll/`, `js/main.js` or `pak/`.
-- A ZIP can combine a PAK, one DLL entry point and a `js/` tree. Use `main.dll` to identify the entry point.
-- mint downloads and verifies MintCat's UE4SS-Lite 0.31.0 automatically. If the download fails, retry or import the matching `UE4SSL.zip` to continue.
-- The extension is off by default. With it off, **Install mods** removes managed extensions and keeps the PAK parts of mixed mods.
-
-For `integrate` and `profile`, use `--ue4ss` or `--no-ue4ss` to override Settings for one run.
-`--ue4ss-zip PATH` imports the runtime and enables it for that run.
-
 ### Updating Cache
 
 The versioned mod.io mods are *cached*. If you want to update to the latest version of your mods,
@@ -109,8 +95,5 @@ you'll need to press the "Update cache" button.
 ### Installing and uninstalling mods
 
 **Close the game** before clicking **Install mods** or **Uninstall mods**.
-
-The **[MODDED] server name prefix** is on by default.
-Toggle it in **Settings**, then click **Install mods**.
 
 To use the game's built-in mod support again, click **Uninstall mods** and launch the game.
