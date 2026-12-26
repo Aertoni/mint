@@ -42,8 +42,15 @@ on:
       - '*-?v[0-9]+*'
 
 jobs:
+  changelog:
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/changelog.yml
+
   # Create the Github Release™ so the packages have something to be uploaded to
   create-release:
+    needs: changelog
     runs-on: ubuntu-latest
     outputs:
       has-releases: ${{ steps.create-release.outputs.has-releases }}
@@ -56,20 +63,28 @@ jobs:
       - name: Install cargo-dist
         run: curl --proto '=https' --tlsv1.2 -LsSf https://github.com/axodotdev/cargo-dist/releases/download/v0.0.7/cargo-dist-installer.sh | sh
       - id: create-release
+        shell: bash
+        env:
+          RELEASE_BODY: ${{ needs.changelog.outputs.release_body }}
         run: |
-          cargo dist plan --tag=${{ github.ref_name }} --output-format=json > dist-manifest.json
+          cargo dist plan --tag="$GITHUB_REF_NAME" --output-format=json > dist-manifest.json
           echo "dist plan ran successfully"
           cat dist-manifest.json
 
-          # Create the Github Release™ based on what cargo-dist thinks it should be
           ANNOUNCEMENT_TITLE=$(jq --raw-output ".announcement_title" dist-manifest.json)
           IS_PRERELEASE=$(jq --raw-output ".announcement_is_prerelease" dist-manifest.json)
-          jq --raw-output ".announcement_github_body" dist-manifest.json > new_dist_announcement.md
-          gh release create ${{ github.ref_name }} --draft --prerelease="$IS_PRERELEASE" --title="$ANNOUNCEMENT_TITLE" --notes-file=new_dist_announcement.md
+          printf '%s\n\n' "${RELEASE_BODY:?Missing git-cliff release notes}" |
+            sed -E "s|\]\(([0-9a-f]{40})\)|]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/\1)|g" > CHANGES.md
+          jq -er '
+            .announcement_github_body
+            | index("## Download ") as $start
+            | if $start then .[$start:] else error("Missing cargo-dist download table") end
+          ' dist-manifest.json >> CHANGES.md
+          gh release create "$GITHUB_REF_NAME" --draft --prerelease="$IS_PRERELEASE" --title="$ANNOUNCEMENT_TITLE" --notes-file=CHANGES.md
           echo "created announcement!"
 
           # Upload the manifest to the Github Release™
-          gh release upload ${{ github.ref_name }} dist-manifest.json
+          gh release upload "$GITHUB_REF_NAME" dist-manifest.json
           echo "uploaded manifest!"
 
           # Disable all the upload-artifacts tasks if we have no actual releases

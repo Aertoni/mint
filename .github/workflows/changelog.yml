@@ -1,0 +1,37 @@
+name: Generate changelog
+on:
+  workflow_call:
+    outputs:
+      release_body:
+        value: ${{ jobs.changelog.outputs.release_body }}
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  changelog:
+    runs-on: ubuntu-latest
+    outputs:
+      release_body: ${{ steps.git-cliff.outputs.content }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Generate changelog
+        uses: orhun/git-cliff-action@v4
+        id: git-cliff
+        with:
+          config: cliff.toml
+          args: ${{ github.ref_type == 'tag' && '--latest' || '--unreleased' }} --strip header --use-branch-tags
+        env:
+          OUTPUT: CHANGES.md
+          GITHUB_REPO: ${{ github.repository }}
+
+      - name: Verify release tag
+        if: github.ref_type == 'tag' && steps.git-cliff.outputs.version != github.ref_name
+        run: |
+          echo "::error::git-cliff did not generate notes for $GITHUB_REF_NAME"
+          exit 1

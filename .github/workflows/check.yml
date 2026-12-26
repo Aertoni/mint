@@ -5,6 +5,13 @@ permissions:
   contents: read
 
 jobs:
+  changelog:
+    if: github.ref_type != 'tag'
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/changelog.yml
+
   check:
     runs-on: ubuntu-latest
     steps:

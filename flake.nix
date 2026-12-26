@@ -95,7 +95,7 @@
       devShell = pkgs.mkShell {
         name = "mint";
 
-        buildInputs = buildTools ++ libs;
+        buildInputs = buildTools ++ libs ++ [ pkgs.git-cliff ];
 
         LD_LIBRARY_PATH = libraryPath;
         CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS = mingwRustflags;
