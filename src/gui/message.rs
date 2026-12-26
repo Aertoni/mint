@@ -240,6 +240,14 @@ impl Integrate {
                     };
                     app.last_action = Some(LastAction::success(message));
                 }
+                Err(IntegrationError::Ue4ssDownload { source }) => {
+                    error!("{source}");
+                    app.last_action =
+                        Some(LastAction::failure("UE4SS-Lite download failed".into()));
+                    if app.state.config.ue4ss {
+                        app.ue4ss_download_error = Some("Automatic download failed.".into());
+                    }
+                }
                 Err(ref e)
                     if let IntegrationError::ProviderError { source } = e
                         && let ProviderError::NoProvider { url: _, factory } = source =>

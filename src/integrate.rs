@@ -175,6 +175,8 @@ pub enum IntegrationError {
     #[snafu(display("integration error: {msg}"))]
     GenericError { msg: String },
     #[snafu(transparent)]
+    Ue4ssDownload { source: crate::ue4ss::DownloadError },
+    #[snafu(transparent)]
     JoinError { source: tokio::task::JoinError },
     #[snafu(transparent)]
     LintError { source: LintError },
@@ -209,8 +211,11 @@ pub struct IntegrationReport {
 }
 
 fn deployment_error(error: anyhow::Error) -> IntegrationError {
-    IntegrationError::GenericError {
-        msg: format!("{error:#}"),
+    match error.downcast::<crate::ue4ss::DownloadError>() {
+        Ok(source) => IntegrationError::Ue4ssDownload { source },
+        Err(error) => IntegrationError::GenericError {
+            msg: format!("{error:#}"),
+        },
     }
 }
 

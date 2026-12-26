@@ -158,6 +158,7 @@ pub struct App {
     scroll_to_match: bool,
     focus_search: bool,
     settings_window: Option<WindowSettings>,
+    ue4ss_download_error: Option<String>,
     modio_texture_handle: Option<egui::TextureHandle>,
     last_action: Option<LastAction>,
     available_update: Option<GitHubRelease>,
@@ -252,6 +253,7 @@ impl App {
             scroll_to_match: false,
             focus_search: false,
             settings_window: None,
+            ue4ss_download_error: None,
             modio_texture_handle: None,
             last_action: None,
             available_update: None,
@@ -1152,24 +1154,14 @@ impl App {
                         }
 
                         let label = ui.label("UE4SS extension");
-                        ui.horizontal(|ui| {
-                            if ui.add(toggle_switch(&mut ue4ss_enabled))
-                                .labelled_by(label.id)
-                                .on_hover_text("Click Install mods to apply.")
-                                .changed()
-                                && ue4ss_enabled
-                            {
-                                window.confirm_ue4ss = true;
-                            }
-                            if self.state.config.ue4ss && ui.button("Import UE4SSL.zip").clicked()
-                                && let Some(path) = rfd::FileDialog::new().add_filter("UE4SSL", &["zip"]).pick_file()
-                            {
-                                self.last_action = Some(match crate::ue4ss::import_runtime(cache_dir, &path) {
-                                    Ok(()) => LastAction::success("UE4SS imported".into()),
-                                    Err(e) => LastAction::failure(e.to_string()),
-                                });
-                            }
-                        });
+                        if ui.add(toggle_switch(&mut ue4ss_enabled))
+                            .labelled_by(label.id)
+                            .on_hover_text("Click “Install mods” to apply. mint downloads UE4SS-Lite automatically when needed.")
+                            .changed()
+                            && ue4ss_enabled
+                        {
+                            window.confirm_ue4ss = true;
+                        }
                         ui.end_row();
 
                         ui.label("Mod providers:");
@@ -1237,6 +1229,50 @@ impl App {
                 self.settings_window = None;
             }
         }
+    }
+
+    fn show_ue4ss_download_error(&mut self, ctx: &egui::Context) -> bool {
+        let Some(error) = &mut self.ue4ss_download_error else {
+            return false;
+        };
+        let modal = egui::Modal::new("ue4ss_download_error".into())
+            .frame(egui::Frame::window(&ctx.style()).inner_margin(12))
+            .show(ctx, |ui| {
+                ui.set_width(320.0);
+                ui.heading(format!("UE4SS-Lite {}", crate::ue4ss::VERSION));
+                ui.add_space(4.0);
+                ui.label(error.as_str());
+                ui.add_space(8.0);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let retry = ui.button("Retry").clicked();
+                    let import = ui.button("Import UE4SSL.zip…").clicked();
+                    let cancel = ui.button("Cancel").clicked();
+                    (retry, import, cancel)
+                })
+                .inner
+            });
+        let (retry, import, cancel) = modal.inner;
+        if cancel || modal.should_close() {
+            self.ue4ss_download_error = None;
+            return false;
+        }
+        if import {
+            let Some(path) = rfd::FileDialog::new()
+                .add_filter("UE4SSL", &["zip"])
+                .pick_file()
+            else {
+                return false;
+            };
+            if let Err(e) = crate::ue4ss::import_runtime(&self.state.dirs.cache_dir, &path) {
+                tracing::error!("{e:#}");
+                *error = e.to_string();
+                return false;
+            }
+        } else if !retry {
+            return false;
+        }
+        self.ue4ss_download_error = None;
+        true
     }
 
     fn show_lints_toggle(&mut self, ctx: &egui::Context) {
@@ -1836,6 +1872,7 @@ impl eframe::App for App {
         self.show_settings(ctx);
         self.show_lints_toggle(ctx);
         self.show_lint_report(ctx);
+        let retry_install = self.show_ue4ss_download_error(ctx);
 
         egui::TopBottomPanel::bottom("bottom_panel").show(ctx, |ui| {
             ui.with_layout(egui::Layout::right_to_left(Align::TOP), |ui| {
@@ -1876,7 +1913,7 @@ impl eframe::App for App {
                                 );
                             }
 
-                            if button.clicked() {
+                            if button.clicked() || (retry_install && ui.is_enabled()) {
                                 let data = &self.state.mod_data;
                                 let mods = data.enabled_specs(&data.active_profile);
                                 self.last_action = None;

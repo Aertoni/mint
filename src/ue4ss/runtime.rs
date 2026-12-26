@@ -8,7 +8,7 @@ use fs_err as fs;
 use sha2::{Digest, Sha256};
 use zip::ZipArchive;
 
-pub(super) const VERSION: &str = "0.31.0";
+pub(crate) const VERSION: &str = "0.31.0";
 const SHA256: &str = "e4af3674571d79860a1522bb98ccddbe27a7132718b4d1817e73c12f48625890";
 const SIZE: u64 = 4_982_822;
 const ORIGINS: [&str; 2] = [
@@ -21,6 +21,10 @@ pub(super) const FILES: [&str; 4] = [
     "ue4ss/mods/UE4SSL.JavaScript/main.dll",
     "ue4ss/mods/UE4SSL.JavaScript.Framework/js/main.js",
 ];
+
+#[derive(Debug, thiserror::Error)]
+#[error("Couldn't download UE4SS-Lite {VERSION}. Retry or use --ue4ss-zip PATH. {0}")]
+pub struct DownloadError(String);
 
 fn cache_path(cache: &Path) -> PathBuf {
     cache.join("ue4ss").join(VERSION).join("UE4SSL.zip")
@@ -47,7 +51,8 @@ fn store(cache: &Path, bytes: &[u8]) -> Result<()> {
 }
 
 pub fn import_runtime(cache: &Path, zip: &Path) -> Result<()> {
-    let bytes = verified(fs::File::open(zip)?)?;
+    let bytes =
+        verified(fs::File::open(zip)?).context("The selected ZIP could not be verified.")?;
     store(cache, &bytes)
 }
 
@@ -60,7 +65,8 @@ fn load(cache: &Path) -> Result<Vec<u8>> {
     tracing::info!("Downloading UE4SS-Lite {VERSION}");
     let client = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(60))
-        .build()?;
+        .build()
+        .map_err(|e| DownloadError(e.to_string()))?;
     let mut errors = Vec::new();
     for origin in ORIGINS {
         let url = format!("{origin}/releases/ue4ssl/windows/stable/{VERSION}/UE4SSL.zip");
@@ -78,10 +84,7 @@ fn load(cache: &Path) -> Result<Vec<u8>> {
             Err(e) => errors.push(format!("{e:#}")),
         }
     }
-    anyhow::bail!(
-        "Couldn't download UE4SS-Lite {VERSION}. Import UE4SSL.zip in Settings or retry. {}",
-        errors.join(", ")
-    )
+    Err(DownloadError(errors.join(", ")).into())
 }
 
 pub(super) fn stage(cache: &Path, output: &Path) -> Result<()> {

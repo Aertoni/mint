@@ -10,7 +10,8 @@ use mint_lib::{DRGInstallation, mod_info::ModInfo};
 
 use crate::mod_package::{ModPackage, valid_component};
 use manifest::Manifest;
-pub use runtime::import_runtime;
+pub(crate) use runtime::VERSION;
+pub use runtime::{DownloadError, import_runtime};
 
 fn install_name(info: &ModInfo) -> Result<String> {
     let name = if info.modio_id.is_some() {

@@ -94,7 +94,7 @@ DLL and JavaScript mods run code on your computer. Use only trusted mods.
 
 - Add a local `.dll` or `.js` file, a ZIP, or a folder with `dll/`, `js/main.js` or `pak/`.
 - A ZIP can combine a PAK, one DLL entry point and a `js/` tree. Use `main.dll` to identify the entry point.
-- mint downloads and verifies MintCat's UE4SS-Lite 0.31.0 on first use. To install offline, import the same `UE4SSL.zip` in Settings.
+- mint downloads and verifies MintCat's UE4SS-Lite 0.31.0 automatically. If the download fails, retry or import the matching `UE4SSL.zip` to continue.
 - The extension is off by default. With it off, **Install mods** removes managed extensions and keeps the PAK parts of mixed mods.
 
 For `integrate` and `profile`, use `--ue4ss` or `--no-ue4ss` to override Settings for one run.
