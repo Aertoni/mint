@@ -160,6 +160,7 @@ pub struct App {
     scroll_to_match: bool,
     focus_search: bool,
     settings_window: Option<WindowSettings>,
+    ue4ss_warning: Option<String>,
     ue4ss_download_error: Option<String>,
     modio_texture_handle: Option<egui::TextureHandle>,
     last_action: Option<LastAction>,
@@ -255,6 +256,7 @@ impl App {
             scroll_to_match: false,
             focus_search: false,
             settings_window: None,
+            ue4ss_warning: None,
             ue4ss_download_error: None,
             modio_texture_handle: None,
             last_action: None,
@@ -444,12 +446,48 @@ impl App {
                 }
             };
 
+            let mut extensions_for = |info: &ModInfo, ctx: &egui::Context| {
+                *self
+                    .extensions
+                    .entry(info.resolution.clone())
+                    .or_insert_with(|| {
+                        let store = self.state.store.clone();
+                        let resolution = info.resolution.clone();
+                        let tx = self.tx.clone();
+                        let repaint = ctx.clone();
+                        rayon::spawn(move || {
+                            if let Some(path) = store.cached_path(&resolution)
+                                && let Ok(package) =
+                                    crate::mod_package::ModPackage::scan(&path, false)
+                                && package.extensions.any()
+                            {
+                                let _ = tx.blocking_send(message::Message::Extensions(
+                                    resolution,
+                                    package.extensions,
+                                ));
+                                repaint.request_repaint();
+                            }
+                        });
+                        Default::default()
+                    })
+            };
+
             let mut ui_mod = |ctx: &mut Ctx,
                               ui: &mut Ui,
                               _group: Option<&str>,
                               row_index: usize,
                               mc: &mut ModConfig| {
-                if !mc.enabled {
+                let info = self.state.store.get_mod_info(&mc.spec);
+                let ext = info
+                    .as_ref()
+                    .map(|info| extensions_for(info, ui.ctx()))
+                    .unwrap_or_default();
+                let warn_ue4ss = ext.any() && !self.state.config.ue4ss;
+                let opacity = ui.opacity();
+                if warn_ue4ss {
+                    ui.multiply_opacity(0.65);
+                }
+                if !mc.enabled || warn_ue4ss {
                     let vis = ui.visuals_mut();
                     vis.override_text_color = Some(vis.text_color());
                     vis.hyperlink_color = vis.text_color();
@@ -471,8 +509,6 @@ impl App {
                     needs_save = true;
                 }
                 */
-
-                let info = self.state.store.get_mod_info(&mc.spec);
 
                 if let Some(ref info) = info
                     && let Some(modio_id) = info.modio_id
@@ -652,29 +688,17 @@ impl App {
                         _ => unimplemented!("unimplemented provider kind"),
                     }
 
-                    let ext = self
-                        .extensions
-                        .entry(info.resolution.clone())
-                        .or_insert_with(|| {
-                            let store = self.state.store.clone();
-                            let resolution = info.resolution.clone();
-                            let tx = self.tx.clone();
-                            let repaint = ui.ctx().clone();
-                            rayon::spawn(move || {
-                                if let Some(path) = store.cached_path(&resolution)
-                                    && let Ok(package) =
-                                        crate::mod_package::ModPackage::scan(&path, false)
-                                    && package.extensions.any()
-                                {
-                                    let _ = tx.blocking_send(message::Message::Extensions(
-                                        resolution,
-                                        package.extensions,
-                                    ));
-                                    repaint.request_repaint();
-                                }
-                            });
-                            Default::default()
-                        });
+                    if warn_ue4ss {
+                        ui.set_opacity(opacity);
+                        let warning = RichText::new("⚠ UE4SS").color(ui.visuals().warn_fg_color);
+                        if ui
+                            .button(warning)
+                            .on_hover_text("UE4SS extension is off")
+                            .clicked()
+                        {
+                            self.ue4ss_warning = Some(info.name.clone());
+                        }
+                    }
                     if ext.dll {
                         ui.small("DLL");
                     }
@@ -1056,6 +1080,42 @@ impl App {
         }
     }
 
+    fn show_ue4ss_warning(&mut self, ctx: &egui::Context) {
+        let Some(name) = &self.ue4ss_warning else {
+            return;
+        };
+        let modal = egui::Modal::new("ue4ss_warning".into())
+            .frame(egui::Frame::window(&ctx.style()).inner_margin(12))
+            .show(ctx, |ui| {
+                ui.set_width(320.0);
+                ui.heading("UE4SS extension is off");
+                ui.add_space(4.0);
+                ui.add(egui::Label::new(RichText::new(name).strong()).truncate());
+                ui.label("This mod needs UE4SS to run DLL or JavaScript code. With UE4SS off, mint installs only PAK files.");
+                ui.label("Enable the extension, then click “Install mods”.");
+                ui.add_space(8.0);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    (ui.button("Go to UE4SS extension").clicked(), ui.button("Close").clicked())
+                })
+                .inner
+            });
+        let (go_to_settings, close) = modal.inner;
+        if go_to_settings {
+            let window = self
+                .settings_window
+                .get_or_insert_with(|| WindowSettings::new(&self.state));
+            window.focus_ue4ss = true;
+            let id = egui::Id::new("Settings").with("collapsing");
+            if let Some(mut state) = egui::collapsing_header::CollapsingState::load(ctx, id) {
+                state.set_open(true);
+                state.store(ctx);
+            }
+        }
+        if go_to_settings || close || modal.should_close() {
+            self.ue4ss_warning = None;
+        }
+    }
+
     fn show_settings(&mut self, ctx: &egui::Context) {
         if let Some(window) = &mut self.settings_window {
             let mut open = true;
@@ -1064,7 +1124,7 @@ impl App {
             egui::Window::new("Settings")
                 .open(&mut open)
                 .resizable(false)
-                .show(ctx, |ui| {
+                .show(ctx, |ui| egui::ScrollArea::vertical().show(ui, |ui| {
                     egui::Grid::new("grid").num_columns(2).striped(true).show(ui, |ui| {
                         let mut job = LayoutJob::default();
                         job.append(
@@ -1159,12 +1219,22 @@ impl App {
 
                         let label = ui.label("UE4SS extension");
                         ui.horizontal(|ui| {
-                            if ui.add(toggle_switch(&mut ue4ss_enabled))
+                            let switch = ui.add(toggle_switch(&mut ue4ss_enabled))
                                 .labelled_by(label.id)
-                                .on_hover_text("Click “Install mods” to apply. mint downloads UE4SS-Lite automatically when needed.")
-                                .changed()
-                                && ue4ss_enabled
-                            {
+                                .on_hover_text("Click “Install mods” to apply. mint downloads UE4SS-Lite automatically when needed.");
+                            if window.focus_ue4ss && !ui.is_sizing_pass() {
+                                ctx.move_to_top(ui.layer_id());
+                                switch.scroll_to_me(Some(Align::Center));
+                                switch.request_focus();
+                                window.focus_ue4ss = false;
+                            }
+                            if switch.has_focus() {
+                                ui.painter().rect_stroke(
+                                    label.rect.union(switch.rect).expand(2.0),
+                                    4.0, ui.visuals().selection.stroke, egui::StrokeKind::Inside,
+                                );
+                            }
+                            if switch.changed() && ue4ss_enabled {
                                 window.confirm_ue4ss = true;
                             }
                             window.show_ue4ss_status(ui);
@@ -1196,7 +1266,7 @@ impl App {
                         }
                     });
 
-                });
+                }));
             if window.confirm_ue4ss {
                 let modal = egui::Modal::new("confirm_ue4ss".into())
                     .frame(egui::Frame::window(&ctx.style()).inner_margin(12))
@@ -1816,6 +1886,7 @@ impl WindowProviderParameters {
 struct WindowSettings {
     drg_pak_path: String,
     drg_pak_path_err: Option<String>,
+    focus_ue4ss: bool,
     confirm_ue4ss: bool,
     ue4ss_status: Option<Arc<OnceLock<anyhow::Result<InstallationStatus>>>>,
 }
@@ -1831,6 +1902,7 @@ impl WindowSettings {
         Self {
             drg_pak_path: path,
             drg_pak_path_err: None,
+            focus_ue4ss: false,
             confirm_ue4ss: false,
             ue4ss_status: None,
         }
@@ -1915,6 +1987,7 @@ impl eframe::App for App {
         self.show_provider_parameters(ctx);
         self.show_profile_windows(ctx);
         self.show_settings(ctx);
+        self.show_ue4ss_warning(ctx);
         self.show_lints_toggle(ctx);
         self.show_lint_report(ctx);
         let retry_install = self.show_ue4ss_download_error(ctx);
