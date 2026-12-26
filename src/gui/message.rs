@@ -263,6 +263,9 @@ impl Integrate {
                 }
             }
             app.integrate_rid = None;
+            if let Some(window) = &mut app.settings_window {
+                window.ue4ss_status = None;
+            }
         }
     }
 }

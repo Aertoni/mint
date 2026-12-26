@@ -9,6 +9,7 @@ mod toggle_switch;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 use std::{
     collections::{HashMap, HashSet},
@@ -40,6 +41,7 @@ use crate::gui::find_string::searchable_text;
 use crate::mod_lints::{LintId, LintReport, SplitAssetPair};
 use crate::providers::ProviderError;
 use crate::state::SortingConfig;
+use crate::ue4ss::InstallationStatus;
 use crate::{
     MintError,
     integrate::uninstall,
@@ -1084,6 +1086,7 @@ impl App {
                             );
                             if res.changed() {
                                 window.drg_pak_path_err = None;
+                                window.ue4ss_status = None;
                             }
                             if is_committed(&res) {
                                 try_save = true;
@@ -1095,6 +1098,7 @@ impl App {
                                 {
                                     window.drg_pak_path = fsd_pak.to_string_lossy().to_string();
                                     window.drg_pak_path_err = None;
+                                    window.ue4ss_status = None;
                                 }
                         });
                         ui.end_row();
@@ -1154,14 +1158,17 @@ impl App {
                         }
 
                         let label = ui.label("UE4SS extension");
-                        if ui.add(toggle_switch(&mut ue4ss_enabled))
-                            .labelled_by(label.id)
-                            .on_hover_text("Click “Install mods” to apply. mint downloads UE4SS-Lite automatically when needed.")
-                            .changed()
-                            && ue4ss_enabled
-                        {
-                            window.confirm_ue4ss = true;
-                        }
+                        ui.horizontal(|ui| {
+                            if ui.add(toggle_switch(&mut ue4ss_enabled))
+                                .labelled_by(label.id)
+                                .on_hover_text("Click “Install mods” to apply. mint downloads UE4SS-Lite automatically when needed.")
+                                .changed()
+                                && ue4ss_enabled
+                            {
+                                window.confirm_ue4ss = true;
+                            }
+                            window.show_ue4ss_status(ui);
+                        });
                         ui.end_row();
 
                         ui.label("Mod providers:");
@@ -1810,6 +1817,7 @@ struct WindowSettings {
     drg_pak_path: String,
     drg_pak_path_err: Option<String>,
     confirm_ue4ss: bool,
+    ue4ss_status: Option<Arc<OnceLock<anyhow::Result<InstallationStatus>>>>,
 }
 
 impl WindowSettings {
@@ -1824,7 +1832,44 @@ impl WindowSettings {
             drg_pak_path: path,
             drg_pak_path_err: None,
             confirm_ue4ss: false,
+            ue4ss_status: None,
         }
+    }
+
+    fn show_ue4ss_status(&mut self, ui: &mut Ui) {
+        if self.drg_pak_path.is_empty() || self.drg_pak_path_err.is_some() {
+            ui.label("Unknown")
+                .on_hover_text("Select a valid DRG pak to check the installation.");
+            return;
+        }
+        // Each check owns its result so an old path can never overwrite a newer one.
+        let status = self.ue4ss_status.get_or_insert_with(|| {
+            let pak = PathBuf::from(&self.drg_pak_path);
+            let ctx = ui.ctx().clone();
+            let status = Arc::new(OnceLock::new());
+            let result = status.clone();
+            tokio::task::spawn_blocking(move || {
+                let _ = result.set(crate::ue4ss::installation_status(&pak));
+                ctx.request_repaint();
+            });
+            status
+        });
+        match status.get() {
+            None => ui.label("Checking…"),
+            Some(Ok(InstallationStatus::Installed(version))) => {
+                ui.label(format!("Installed ({version})"))
+            }
+            Some(Ok(InstallationStatus::NotInstalled)) => ui.label("Not installed").on_hover_text(
+                "mint installs UE4SS-Lite automatically with DLL or JavaScript mods.",
+            ),
+            Some(Ok(InstallationStatus::External)) => ui
+                .label("External installation")
+                .on_hover_text("This UE4SS installation is not managed by mint."),
+            Some(Ok(InstallationStatus::Incomplete)) => ui
+                .colored_label(ui.visuals().warn_fg_color, "Incomplete")
+                .on_hover_text("UE4SS-Lite files are missing or modified."),
+            Some(Err(e)) => ui.label("Unknown").on_hover_text(e.to_string()),
+        };
     }
 }
 
@@ -1964,7 +2009,10 @@ impl eframe::App for App {
                                         Err(e) => LastAction::failure(format!(
                                             "Failed to uninstall mods: {e}"
                                         )),
-                                    })
+                                    });
+                                    if let Some(window) = &mut self.settings_window {
+                                        window.ue4ss_status = None;
+                                    }
                                 }
                             }
                         });

@@ -10,6 +10,7 @@ use mint_lib::{DRGInstallation, mod_info::ModInfo};
 
 use crate::mod_package::{ModPackage, valid_component};
 use manifest::Manifest;
+pub(crate) use manifest::{InstallationStatus, installation_status};
 pub(crate) use runtime::VERSION;
 pub use runtime::{DownloadError, import_runtime};
 

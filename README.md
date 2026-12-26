@@ -90,6 +90,7 @@ Drop a file or mod folder onto the window, or paste its path into **Add mods...*
 ### UE4SS extension
 
 Enable **UE4SS extension** in **Settings**, then click **Install mods**.
+The status next to the switch shows whether UE4SS is installed in the selected game.
 DLL and JavaScript mods run code on your computer. Use only trusted mods.
 
 - Add a local `.dll` or `.js` file, a ZIP, or a folder with `dll/`, `js/main.js` or `pak/`.
